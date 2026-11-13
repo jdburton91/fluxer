@@ -42,7 +42,7 @@ async function ask(options: MessageBoxOptions): Promise<number> {
 
 async function runUpdateCheck(): Promise<void> {
 	for (;;) {
-		let manualVersion: string | null = null;
+		let manual: {readonly version: string; readonly pageUrl?: string} | null = null;
 		try {
 			const state = await checkDesktopUpdateNow({manual: true});
 			if (state.updating === true) {
@@ -57,7 +57,7 @@ async function runUpdateCheck(): Promise<void> {
 				await tellUpdatesComeFromPackageManager();
 				return;
 			}
-			manualVersion = (await findNewerManualShell())?.version ?? null;
+			manual = await findNewerManualShell();
 		} catch (error) {
 			logger.warn('The update check from a native menu failed', error);
 			const retry = await ask({
@@ -73,8 +73,8 @@ async function runUpdateCheck(): Promise<void> {
 			}
 			return;
 		}
-		if (manualVersion != null) {
-			await offerManualUpdate(manualVersion);
+		if (manual != null) {
+			await offerManualUpdate(manual.version, manual.pageUrl);
 			return;
 		}
 		await ask({
@@ -98,7 +98,7 @@ async function tellUpdatesComeFromPackageManager(): Promise<void> {
 	});
 }
 
-async function offerManualUpdate(version: string): Promise<void> {
+async function offerManualUpdate(version: string, pageUrl?: string): Promise<void> {
 	const choice = await ask({
 		type: 'info',
 		message: t('desktop.update.manualMessage', {version}),
@@ -108,7 +108,8 @@ async function offerManualUpdate(version: string): Promise<void> {
 		cancelId: UpdatePromptChoice.SECONDARY,
 	});
 	if (choice === UpdatePromptChoice.PRIMARY) {
-		await openExternalDeduped(DOWNLOAD_PAGE_URL);
+		// Fork patch (jdburton91/fluxer): open the new fork release's page rather than the releases list.
+		await openExternalDeduped(pageUrl ?? DOWNLOAD_PAGE_URL);
 	}
 }
 

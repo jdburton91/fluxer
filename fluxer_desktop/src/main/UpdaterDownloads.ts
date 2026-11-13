@@ -13,6 +13,8 @@ export type ManualLatestFile = {url: string; sha256: string | null};
 export type ManualLatestInfo = {
 	version: string;
 	pubDate: string | null;
+	// Fork patch (jdburton91/fluxer): the fork release's page, used when no file fits the platform.
+	pageUrl?: string;
 	files: Partial<Record<ManualDesktopFormat, ManualLatestFile>>;
 };
 
@@ -21,7 +23,8 @@ function getManualDownloadFormatPreference(): Array<ManualDesktopFormat> {
 		return ['dmg', 'zip'];
 	}
 	if (process.platform === 'win32') {
-		return isPortableMode() ? ['portable', 'setup'] : ['setup'];
+		// Fork patch (jdburton91/fluxer): fork releases carry a portable ZIP, not an installer.
+		return isPortableMode() ? ['portable', 'setup', 'zip'] : ['setup', 'zip'];
 	}
 	return [];
 }
@@ -33,5 +36,5 @@ export function getManualDownloadFile(info: ManualLatestInfo): ManualLatestFile 
 			return file;
 		}
 	}
-	return {url: DOWNLOAD_PAGE_URL, sha256: null};
+	return {url: info.pageUrl ?? DOWNLOAD_PAGE_URL, sha256: null};
 }
