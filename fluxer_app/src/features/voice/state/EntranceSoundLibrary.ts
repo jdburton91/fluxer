@@ -66,6 +66,7 @@ class EntranceSoundLibrary {
 	selections: Record<string, string> = {};
 	loaded = false;
 	loading = false;
+	private loadedAt = 0;
 	private loadPromise: Promise<void> | null = null;
 
 	constructor() {
@@ -117,6 +118,7 @@ class EntranceSoundLibrary {
 						this.selections[selection.scope_id] = selection.sound_id;
 					}
 					this.loaded = true;
+					this.loadedAt = Date.now();
 				});
 			} catch (error) {
 				logger.warn('Failed to load entrance sound library', {error});
@@ -129,6 +131,16 @@ class EntranceSoundLibrary {
 		})();
 		this.loadPromise = request;
 		return request;
+	}
+
+	/**
+	 * Re-reads the library unless it was read within `maxAgeMs`. Voice joins call this so a sound
+	 * added or selected elsewhere (another device, or by the instance operator) is used without
+	 * restarting the client. A failed read keeps the previous library.
+	 */
+	async refreshIfStale(maxAgeMs = 15_000): Promise<void> {
+		if (this.loaded && Date.now() - this.loadedAt < maxAgeMs) return;
+		return this.load(true);
 	}
 
 	async uploadSound(params: {name: string; base64Audio: string}): Promise<EntranceSoundEntry> {

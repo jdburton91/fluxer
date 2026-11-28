@@ -1364,11 +1364,9 @@ class VoiceEngineV2AppMediaExecutionAdapter extends Store {
 			'feature_voice_entrance_sounds',
 		);
 		if (!hasEntranceSounds) return;
-		if (!EntranceSoundLibrary.loaded) {
-			await EntranceSoundLibrary.load().catch((error) => {
-				logger.debug('Entrance sound library load rejected, continuing without sound', {error});
-			});
-		}
+		await EntranceSoundLibrary.refreshIfStale().catch((error) => {
+			logger.debug('Entrance sound library load rejected, continuing with the cached library', {error});
+		});
 		const scope = getVoiceContextEntranceSoundScope(connection?.guildId ?? null);
 		const resolved = EntranceSoundLibrary.resolveForScope(scope);
 		if (!resolved) return;
