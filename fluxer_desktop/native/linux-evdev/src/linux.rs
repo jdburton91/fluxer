@@ -45,6 +45,7 @@ const DEV_INPUT_DIR: &str = "/dev/input";
 const DEV_INPUT_PREFIX: &str = "/dev/input/event";
 const EVENT_NODE_PREFIX: &str = "event";
 const FLATPAK_INFO_PATH: &str = "/.flatpak-info";
+const SYSFS_INPUT_CLASS_DIR: &str = "/sys/class/input";
 const PERMISSION_RETRY_DELAY: Duration = Duration::from_millis(500);
 const FULL_KEYBOARD_KEY_CODES: std::ops::Range<u16> = 1..32;
 const MAX_DEVICE_READS_PER_WAKE: usize = 64;
@@ -942,14 +943,121 @@ impl Drop for EvdevHook {
     }
 }
 
+/// True only when at least one full keyboard on the seat can be read and none
+/// is locked away. A mouse with a keyboard interface for its macro keys (Razer
+/// devices readable through the `openrazer` group, for example) reports a full
+/// key set, so one readable keyboard does not mean the real keyboard is
+/// readable. When any keyboard cannot be opened, direct input would miss its
+/// keys, and the app should use the desktop's shortcuts instead.
 #[napi(js_name = "isKeyboardReadable")]
 pub fn is_keyboard_readable() -> bool {
-    SeatFilter::detect()
-        .event_node_paths()
-        .iter()
-        .any(|path| open_read_only(path).is_ok_and(|device| device_is_full_keyboard(&device)))
+    let mut readable = false;
+    for path in SeatFilter::detect().event_node_paths() {
+        match open_read_only(&path) {
+            Ok(device) => {
+                if device_is_full_keyboard(&device) {
+                    readable = true;
+                }
+            }
+            Err(_) => {
+                if sysfs_reports_full_keyboard(&path) {
+                    return false;
+                }
+            }
+        }
+    }
+    readable
+}
+
+/// Reads the key capability bitmap the kernel publishes in sysfs, which needs
+/// no access to the device node itself.
+fn sysfs_reports_full_keyboard(node: &Path) -> bool {
+    let Some(name) = node.file_name().and_then(OsStr::to_str) else {
+        return false;
+    };
+    let path = Path::new(SYSFS_INPUT_CLASS_DIR)
+        .join(name)
+        .join("device/capabilities/key");
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| parse_capability_bitmap(&text, usize::BITS))
+        .is_some_and(|words| {
+            is_full_keyboard_key_set(|code| capability_bitmap_has(&words, usize::BITS, code))
+        })
+}
+
+/// Parses a sysfs capability bitmap: hex words of `word_bits` bits each, most
+/// significant first. Returns the words least significant first.
+fn parse_capability_bitmap(text: &str, word_bits: u32) -> Option<Vec<u64>> {
+    if word_bits == 0 || word_bits > u64::BITS {
+        return None;
+    }
+    let mut words = text
+        .split_whitespace()
+        .map(|word| u64::from_str_radix(word, 16).ok())
+        .collect::<Option<Vec<u64>>>()?;
+    words.reverse();
+    Some(words)
+}
+
+fn capability_bitmap_has(words: &[u64], word_bits: u32, code: u16) -> bool {
+    let index = usize::from(code) / word_bits as usize;
+    let bit = u32::from(code) % word_bits;
+    words.get(index).is_some_and(|word| (word >> bit) & 1 == 1)
 }
 
 fn generic_error(reason: impl Into<String>) -> napi::Error {
     napi::Error::new(Status::GenericFailure, reason.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn full_keyboard(text: &str, word_bits: u32) -> bool {
+        parse_capability_bitmap(text, word_bits).is_some_and(|words| {
+            is_full_keyboard_key_set(|code| capability_bitmap_has(&words, word_bits, code))
+        })
+    }
+
+    #[test]
+    fn keyboard_bitmap_is_a_full_keyboard() {
+        // A Corsair K100's key bitmap, as the kernel prints it with 64-bit words.
+        let k100 = "3f00733fff 0 0 483ffff17aff32d bfd4444600000000 1 130ff38b17d000 677bfad9415fed f1beffdff3cfffff fffffffffffffffe";
+        assert!(full_keyboard(k100, 64));
+    }
+
+    #[test]
+    fn mouse_macro_interface_counts_as_a_keyboard() {
+        // A Razer Basilisk V3's keyboard interface: it reports a full key set,
+        // which is why one readable "keyboard" proves nothing about the real one.
+        assert!(full_keyboard(
+            "1000000000007 ff9f207ac14057ff febeffdfffefffff fffffffffffffffe",
+            64
+        ));
+    }
+
+    #[test]
+    fn mouse_buttons_are_not_a_keyboard() {
+        // A mouse's button-only node: BTN_LEFT and friends, no letter keys.
+        assert!(!full_keyboard("1fff0000 0 0 0 0", 64));
+    }
+
+    #[test]
+    fn power_button_is_not_a_keyboard() {
+        // KEY_POWER (116) only.
+        assert!(!full_keyboard("10000000000000 0", 64));
+    }
+
+    #[test]
+    fn bitmap_with_32_bit_words() {
+        assert!(full_keyboard("0 fffffffe", 32));
+        assert!(!full_keyboard("0 fffffffc", 32));
+    }
+
+    #[test]
+    fn rejects_garbage() {
+        assert!(parse_capability_bitmap("zz", 64).is_none());
+        assert!(!full_keyboard("", 64));
+    }
 }
