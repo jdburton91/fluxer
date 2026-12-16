@@ -955,7 +955,6 @@ class Room extends (EventEmitter as new () => TypedEmitter<RoomEventCallbacks>) 
 
 		if (isWeb() && this.options.disconnectOnPageLeave) {
 			window.addEventListener('pagehide', this.onPageLeave);
-			window.addEventListener('beforeunload', this.onPageLeave);
 		}
 		if (isWeb()) {
 			window.addEventListener('freeze', this.onPageLeave);
@@ -1616,7 +1615,6 @@ class Room extends (EventEmitter as new () => TypedEmitter<RoomEventCallbacks>) 
 				this.audioContext = undefined;
 			}
 			if (isWeb()) {
-				window.removeEventListener('beforeunload', this.onPageLeave);
 				window.removeEventListener('pagehide', this.onPageLeave);
 				window.removeEventListener('freeze', this.onPageLeave);
 				navigator.mediaDevices?.removeEventListener?.('devicechange', this.handleDeviceChange);
