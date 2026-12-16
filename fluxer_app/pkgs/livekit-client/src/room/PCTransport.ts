@@ -423,7 +423,7 @@ export default class PCTransport extends (EventEmitter as new () => TypedEmitter
 				return;
 			}
 			await this.setMungedSDP(offer, write(sdpParsed));
-			this.onOffer(offer, this.latestOfferId);
+			this.onOffer(withAlignedRejectedIceCredentials(offer), this.latestOfferId);
 		} finally {
 			unlock();
 		}
@@ -971,6 +971,27 @@ export function extractStereoAndNackAudioFromOffer(offer: RTCSessionDescriptionI
 		}
 	});
 	return {stereoMids, nackMids};
+}
+
+function withAlignedRejectedIceCredentials(offer: RTCSessionDescriptionInit): RTCSessionDescriptionInit {
+	const sdpParsed = parse(offer.sdp ?? '');
+	const bundledMids = new Set(
+		(sdpParsed.groups ?? [])
+			.filter((group) => group.type === 'BUNDLE')
+			.flatMap((group) => String(group.mids).split(' ')),
+	);
+	const isBundled = (media: MediaDescription) => media.mid !== undefined && bundledMids.has(getMidString(media.mid));
+	const active = sdpParsed.media.find((media) => isBundled(media) && media.iceUfrag && media.icePwd);
+	if (!active) return offer;
+	let changed = false;
+	for (const media of sdpParsed.media) {
+		if (media.port !== 0 || isBundled(media) || !media.iceUfrag) continue;
+		if (media.iceUfrag === active.iceUfrag && media.icePwd === active.icePwd) continue;
+		media.iceUfrag = active.iceUfrag;
+		media.icePwd = active.icePwd;
+		changed = true;
+	}
+	return changed ? {type: offer.type, sdp: write(sdpParsed)} : offer;
 }
 
 function ensureIPAddrMatchVersion(media: MediaDescription) {
