@@ -334,7 +334,7 @@ interface ConnectDirectlyOptions {
 	initialViewerStreamKeys?: Array<string>;
 }
 
-type TerminalUnloadVoiceDisconnectReason = 'pagehide' | 'beforeunload' | 'unload';
+type TerminalUnloadVoiceDisconnectReason = 'pagehide' | 'unload';
 
 interface VoiceEngineConnectionContext {
 	guildId: string | null;
@@ -968,7 +968,13 @@ class MediaEngineFacade extends Store {
 			if (event.persisted) return;
 			this.disconnectVoiceForTerminalUnload('pagehide');
 		};
-		const handleBeforeUnload = () => this.disconnectVoiceForTerminalUnload('beforeunload');
+		const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+			if (isDesktop()) return;
+			const {connected, connecting, reconnecting} = voiceEngineV2AppConnectionHostAdapter.connectionState;
+			if (!connected && !connecting && !reconnecting) return;
+			event.preventDefault();
+			event.returnValue = true;
+		};
 		const handleUnload = () => this.disconnectVoiceForTerminalUnload('unload');
 		window.addEventListener('pagehide', handlePageHide, {capture: true});
 		window.addEventListener('beforeunload', handleBeforeUnload, {capture: true});
