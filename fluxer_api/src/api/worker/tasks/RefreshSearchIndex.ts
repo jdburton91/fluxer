@@ -424,6 +424,7 @@ const refreshAll: IndexHandler = async (payload, helpers, report) => {
 	}
 	const threadSearch = getThreadSearchService();
 	if (threadSearch) {
+		await threadSearch.ready();
 		await threadSearch.deleteAllDocuments();
 		indexed += await refreshEveryGuild(refreshThreads, payload, helpers, guildCount, (done, total) =>
 			report(done, total, 'threads'),
