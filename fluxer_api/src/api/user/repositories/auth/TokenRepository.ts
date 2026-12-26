@@ -30,7 +30,7 @@ const FETCH_PASSWORD_RESET_TOKEN_CQL = PasswordResetTokens.selectCql({
 const FETCH_PASSWORD_RESET_TOKENS_BY_USER_CQL = PasswordResetTokensByUserId.selectCql({
 	where: PasswordResetTokensByUserId.where.eq('user_id'),
 });
-export const PASSWORD_RESET_TOKEN_TTL_SECONDS = seconds('1 hour');
+export const PASSWORD_RESET_TOKEN_TTL_SECONDS = seconds('24 hours');
 export const EMAIL_REVERT_TOKEN_TTL_SECONDS = seconds('24 hours');
 
 const FETCH_EMAIL_REVERT_TOKEN_CQL = EmailRevertTokens.selectCql({

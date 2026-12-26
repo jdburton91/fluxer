@@ -12,8 +12,8 @@ fixes to the web client for a self-hosted instance. It is not affiliated with th
 
 ## What is patched
 
-The web client (`fluxer_app`), which ships in the `fluxer-app-proxy-self-hosted` image, and the
-desktop app (`fluxer_desktop`). All other services run the official images unchanged.
+The web client (`fluxer_app`), the desktop app (`fluxer_desktop`) and two small things in the API
+(`fluxer_api`). The instance runs one image built whole from this branch.
 
 | Fix | Upstream report |
 | --- | --- |
@@ -28,6 +28,7 @@ desktop app (`fluxer_desktop`). All other services run the official images uncha
 | Your entrance sound is re-read when you join voice (at most every 15 seconds), so a sound added or selected on another device, or by the instance's operator, plays without restarting the app. Upstream reads it once per app run, and closing the desktop app only hides it in the tray | None yet |
 | Connecting headphones or switching audio outputs while Fluxer is running no longer silences voice playback until an app restart: output sync now reacts to OS audio device changes, stops pinning "Default" to the old hardware device or racing concurrent `setSinkId` calls, and recreates the shared Web Audio playback context on the new output device cleanly | None yet |
 | Desktop app on Linux: "Use direct input device access" for system-wide keybinds is offered only when every keyboard on the seat can be read. Upstream switched to it as soon as any device with a full key set was readable, such as a gaming mouse's macro-key interface, and then missed every key of the real keyboard, so keybinds worked only while the app was focused. Now the desktop's shortcuts (the global shortcuts portal) are used instead | None yet |
+| Password reset links last 24 hours (upstream: 1 hour), because an admin hands them over by chat or text on an instance without e-mail | Not a bug; a choice for this instance |
 
 The official desktop app bundles its own copy of the web client, so it does not get these fixes.
 Use the fork's desktop app instead (below).
