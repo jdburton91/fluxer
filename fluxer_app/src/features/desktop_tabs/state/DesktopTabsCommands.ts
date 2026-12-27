@@ -17,9 +17,12 @@ import {
 	startGlobalTabsClient,
 } from '@app/features/desktop_tabs/state/GlobalTabsClient';
 import LocationTabs, {startLocationTabs} from '@app/features/desktop_tabs/state/LocationTabs';
+import {startOtherCommunities} from '@app/features/desktop_tabs/state/OtherCommunities';
 import TabsOtherAccounts from '@app/features/desktop_tabs/state/TabsOtherAccounts';
 import {answerTabsSearch} from '@app/features/desktop_tabs/state/TabsSearchAnswer';
 import Guilds from '@app/features/guild/state/Guilds';
+import * as NavigationCommands from '@app/features/navigation/commands/NavigationCommands';
+import SelectedChannel from '@app/features/navigation/state/SelectedChannel';
 import * as RouterUtils from '@app/features/navigation/utils/RouterUtils';
 import {Logger} from '@app/features/platform/utils/AppLogger';
 import * as ReadStateCommands from '@app/features/read_state/commands/ReadStateCommands';
@@ -203,6 +206,20 @@ function markAccountRead(): void {
 	void ReadStateCommands.bulkAckChannels(channelIds);
 }
 
+// Fork patch (jdburton91/fluxer): a community opened from another account's list opens like a click in
+// its own list: on the channel last used there, or as it is when it is already open.
+const COMMUNITY_ROUTE_PATTERN = /^\/channels\/(\d+)$/u;
+
+function openRoute(path: string): void {
+	const guildId = COMMUNITY_ROUTE_PATTERN.exec(path)?.[1];
+	if (guildId === undefined || Guilds.getGuild(guildId) === undefined) {
+		RouterUtils.transitionTo(path);
+		return;
+	}
+	if (RouterUtils.getCurrentPath().startsWith(`${path}/`)) return;
+	NavigationCommands.selectGuild(guildId, SelectedChannel.selectedChannelIds.get(guildId));
+}
+
 function activeTabClosable(): boolean {
 	const focused = LocationTabs.focusedTabId;
 	return isLocationTabsActive() && focused !== null && LocationTabs.canClose(focused, {evenIfPinned: false});
@@ -216,7 +233,8 @@ export function startDesktopTabs(): void {
 	if (bridge === null) return;
 	bridge.onNotice(handleNotice);
 	bridge.onSearch(answerTabsSearch);
-	bridge.onRoute(({path}) => RouterUtils.transitionTo(path));
+	bridge.onRoute(({path}) => openRoute(path));
+	startOtherCommunities(bridge);
 	bridge.onAckChannel(ackSeenChannel);
 	bridge.onAccountsChanged(TabsOtherAccounts.noteAccountsChanged);
 	bridge.onMarkAccountRead?.(markAccountRead);

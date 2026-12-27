@@ -5,6 +5,7 @@ import {
 	canToggleDesktopTabs,
 	canToggleDesktopTabsFeature,
 	canToggleGlobalTabs,
+	canUnifyCommunities,
 	isLocationTabsActive,
 } from '@app/features/desktop_tabs/state/DesktopTabsMode';
 import type {SearchableSettingDescriptor} from '@app/features/user/components/settings_utils/search_index/SearchIndexTypes';
@@ -30,6 +31,16 @@ const ACCOUNT_BAR_SHOWS_DESCRIPTION_DESCRIPTOR = msg({
 		'Show the profile picture of each account in the account bar, or the icon of the instance it is on. Accounts on the same instance keep a small profile picture.',
 	comment:
 		'Settings entry description for choosing what the desktop account bar shows. "instance" means a Fluxer server, such as fluxer.app or a self-hosted one.',
+});
+const UNIFIED_COMMUNITIES_DESCRIPTOR = msg({
+	message: 'One community list',
+	comment: 'Settings entry label for showing the communities of every signed-in account in one list.',
+});
+const UNIFIED_COMMUNITIES_DESCRIPTION_DESCRIPTOR = msg({
+	message:
+		'Show the communities of all your accounts in one list. Opening one switches to the account it belongs to, and the message box says which account you write as.',
+	comment:
+		'Settings entry description for the setting that puts the communities of every signed-in account in one list.',
 });
 const DESKTOP_TABS_DESCRIPTOR = msg({
 	message: 'Tabs',
@@ -191,6 +202,18 @@ export const advancedSettingsIndex: Array<SearchableSettingDescriptor> = [
 		addedAt: '2026-12-19T00:00:00.000Z',
 		badges: ['experimental'],
 		isVisible: canChooseAccountBarIcons,
+	},
+	{
+		id: 'advanced-unified-communities',
+		tabType: 'advanced_settings',
+		label: UNIFIED_COMMUNITIES_DESCRIPTOR,
+		keywords: [MULTIPLE_ACCOUNTS_DESCRIPTOR],
+		description: UNIFIED_COMMUNITIES_DESCRIPTION_DESCRIPTOR,
+		audience: 'advanced',
+		tags: ['desktop'],
+		addedAt: '2026-12-27T00:00:00.000Z',
+		badges: ['experimental'],
+		isVisible: canUnifyCommunities,
 	},
 	{
 		id: 'advanced-location-tabs',

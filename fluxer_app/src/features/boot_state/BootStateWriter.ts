@@ -46,6 +46,7 @@ import {
 	captureRetainedCodeHighlights,
 	subscribeRetainedCodeHighlights,
 } from '@app/features/code_highlighting/utils/ArboriumHighlighting';
+import OtherCommunities from '@app/features/desktop_tabs/state/OtherCommunities';
 import {snapshotGuildMemberKey} from '@app/features/gateway/snapshot/SnapshotEntities';
 import SnapshotSync from '@app/features/gateway/snapshot/SnapshotSync';
 import type {StateSnapshotCapture} from '@app/features/gateway/snapshot/SnapshotTypes';
@@ -364,6 +365,8 @@ function screenSignature(): string {
 		MemberList.isMembersOpen,
 		StreamerMode.enabled,
 		pinned || scrollTop === null ? null : Math.round(scrollTop),
+		// Fork patch (jdburton91/fluxer): a picture must not outlive the accounts whose communities it shows.
+		OtherCommunities.listedKeys,
 	]);
 }
 
@@ -521,6 +524,7 @@ class BootStateWriter {
 					selected,
 					selected === null ? null : Dimension.channelDimensionsFor(selected),
 					Dimension.currentGuildListDimensions(),
+					OtherCommunities.listedKeys,
 				];
 			},
 			() => this.markDirty(),

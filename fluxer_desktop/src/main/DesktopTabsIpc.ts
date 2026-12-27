@@ -260,6 +260,14 @@ export function registerDesktopTabsIpc(): void {
 		if (!activeBoundSender(registry, event, 'openAccountRoute')) return;
 		registry.openAccountRoute(railId, route, newTab === true);
 	});
+	ipcMain.on(DESKTOP_TABS_CHANNELS.communities, (event, value: unknown) => {
+		if (!isPrivilegedRendererDocumentSender(event)) return;
+		getAccountViewRegistry()?.noteCommunities(event.sender, value);
+	});
+	ipcMain.handle(DESKTOP_TABS_CHANNELS.getOtherCommunities, (event) => {
+		requirePrivilegedRendererDocumentSender(event, DESKTOP_TABS_CHANNELS.getOtherCommunities);
+		return getAccountViewRegistry()?.otherCommunitiesFor(event.sender) ?? [];
+	});
 	ipcMain.handle(DESKTOP_TABS_CHANNELS.ackAccountChannel, async (event, railId: unknown, value: unknown) => {
 		const registry = getAccountViewRegistry();
 		const ack = readChannelAck(value);

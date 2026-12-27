@@ -49,6 +49,9 @@ export const DESKTOP_TABS_CHANNELS = Object.freeze({
 	quickSwitcher: 'desktop-tabs:quick-switcher',
 	splitDrop: 'desktop-tabs:split-drop',
 	otherAccountNotification: 'desktop-tabs:other-account-notification',
+	communities: 'desktop-tabs:communities',
+	otherCommunities: 'desktop-tabs:other-communities',
+	getOtherCommunities: 'desktop-tabs:get-other-communities',
 } as const);
 
 export interface DesktopTabsOtherAccountNotification {
@@ -206,13 +209,18 @@ export interface DesktopTabsFeatures {
 	readonly navigationBar: boolean;
 	readonly railInstanceIcons?: boolean;
 	readonly globalTabs?: boolean;
+	readonly unifiedCommunities?: boolean;
 }
 
 export type DesktopTabsFeature = keyof DesktopTabsFeatures;
 
 export function isDesktopTabsFeature(value: unknown): value is DesktopTabsFeature {
 	return (
-		value === 'locationTabs' || value === 'navigationBar' || value === 'railInstanceIcons' || value === 'globalTabs'
+		value === 'locationTabs' ||
+		value === 'navigationBar' ||
+		value === 'railInstanceIcons' ||
+		value === 'globalTabs' ||
+		value === 'unifiedCommunities'
 	);
 }
 
@@ -224,6 +232,7 @@ export function readDesktopTabsFeatures(value: unknown): DesktopTabsFeatures | n
 		navigationBar: record.navigationBar === true,
 		railInstanceIcons: record.railInstanceIcons === true,
 		...(typeof record.globalTabs === 'boolean' ? {globalTabs: record.globalTabs} : {}),
+		...(typeof record.unifiedCommunities === 'boolean' ? {unifiedCommunities: record.unifiedCommunities} : {}),
 	};
 }
 
@@ -414,6 +423,40 @@ export const DESKTOP_TAB_DESCRIPTOR_LIMITS = Object.freeze({
 	iconUrlMaxLength: 24 * 1024,
 });
 
+// Fork patch (jdburton91/fluxer): one community list for every signed-in account. Each account view
+// reports its own communities; the shell hands every view the other accounts' communities, which it
+// shows in its own list. Opening one brings the account it belongs to to the front.
+export const DESKTOP_TABS_COMMUNITY_LIMITS = Object.freeze({
+	communitiesMax: 200,
+	idMaxLength: 32,
+	nameMaxLength: 200,
+	iconDataUrlMaxLength: 64 * 1024,
+});
+
+export const DESKTOP_TABS_VOICE_ACTIVITIES = Object.freeze(['voice', 'stage', 'screenshare', 'video'] as const);
+
+export type DesktopTabsVoiceActivity = (typeof DESKTOP_TABS_VOICE_ACTIVITIES)[number];
+
+export interface DesktopTabsCommunity {
+	readonly guildId: string;
+	readonly name: string;
+	readonly iconDataUrl: string | null;
+	// The community has an icon that this report does not carry yet.
+	readonly iconPending: boolean;
+	readonly unread: boolean;
+	readonly mentions: number;
+	readonly voiceActivity: DesktopTabsVoiceActivity | null;
+}
+
+export interface DesktopTabsAccountCommunities {
+	readonly railId: string;
+	readonly displayName: string;
+	readonly username: string;
+	readonly host: string;
+	readonly before: boolean;
+	readonly communities: ReadonlyArray<DesktopTabsCommunity>;
+}
+
 export const DESKTOP_STRIP_BLOB_MAX_BYTES = 256 * 1024;
 export const DESKTOP_STRIP_MIRROR_MAX_BYTES = 64 * 1024;
 
@@ -455,6 +498,9 @@ export interface DesktopTabsAPI {
 	onQuickSwitcher?: (callback: () => void) => () => void;
 	onSplitDrop?: (callback: (side: DesktopTabsSplitPair['focus'] | null) => void) => () => void;
 	onOtherAccountNotification?: (callback: (notification: DesktopTabsOtherAccountNotification) => void) => () => void;
+	reportCommunities?: (communities: ReadonlyArray<DesktopTabsCommunity>) => void;
+	getOtherCommunities?: () => Promise<ReadonlyArray<DesktopTabsAccountCommunities>>;
+	onOtherCommunities?: (callback: (accounts: ReadonlyArray<DesktopTabsAccountCommunities>) => void) => () => void;
 	voice: {
 		acquire: (request: DesktopTabsVoiceAcquireRequest) => Promise<DesktopTabsVoiceAcquireResult>;
 		release: (gen: number) => void;

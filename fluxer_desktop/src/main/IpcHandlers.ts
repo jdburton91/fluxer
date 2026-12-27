@@ -505,6 +505,7 @@ export function registerIpcHandlers(): void {
 	// opens the source picker there.
 	ipcMain.handle('main-window:show', (event): void => {
 		requirePrivilegedRendererDocumentSender(event, 'main-window:show');
+		getAccountViewRegistry()?.focusAccountOf(event.sender);
 		showWindow();
 	});
 	ipcMain.handle('popout:focus', (event, key: unknown): boolean => {

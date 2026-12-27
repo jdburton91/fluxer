@@ -69,9 +69,10 @@ export function canToggleDesktopTabsFeature(feature: DesktopTabsFeature): boolea
 	return bridge?.setFeature !== undefined && (isCanaryDesktop() || desktopTabsFeatures[feature] === true);
 }
 
+// Fork patch (jdburton91/fluxer): multiple accounts can be turned on in every build of the fork, not
+// only in canary builds.
 export function canToggleDesktopTabs(): boolean {
-	const bridge = getDesktopTabsBridge();
-	return bridge !== null && (isCanaryDesktop() || bridge.getEnabledSetting());
+	return getDesktopTabsBridge() !== null;
 }
 
 export function installDesktopTabsStorageBridge(): void {
@@ -135,6 +136,7 @@ class DesktopTabsFeatureSettings implements DesktopTabsFeatures {
 	navigationBar = false;
 	railInstanceIcons: boolean | undefined = undefined;
 	globalTabs: boolean | undefined = undefined;
+	unifiedCommunities: boolean | undefined = undefined;
 
 	constructor() {
 		makeAutoObservable(this, {}, {autoBind: true});
@@ -153,6 +155,7 @@ class DesktopTabsFeatureSettings implements DesktopTabsFeatures {
 		this.navigationBar = features.navigationBar;
 		this.railInstanceIcons = features.railInstanceIcons;
 		this.globalTabs = features.globalTabs;
+		this.unifiedCommunities = features.unifiedCommunities;
 	}
 
 	async set(feature: DesktopTabsFeature, enabled: boolean): Promise<void> {
@@ -179,6 +182,10 @@ export function canToggleGlobalTabs(): boolean {
 
 export function canChooseAccountBarIcons(): boolean {
 	return isDesktopTabsView() && desktopTabsFeatures.railInstanceIcons !== undefined;
+}
+
+export function canUnifyCommunities(): boolean {
+	return isDesktopTabsView() && desktopTabsFeatures.unifiedCommunities !== undefined;
 }
 
 export function isLocationTabsActive(): boolean {

@@ -70,6 +70,7 @@ import {getDesktopLocalAppProtocol} from '@electron/main/LocalAppProtocol';
 import {t} from '@electron/main/MainI18n';
 import {stopNativeAudioCaptureFor} from '@electron/main/NativeAudio';
 import {allowOtherAccountNotification, closeNotificationsForScope} from '@electron/main/NotificationsIpc';
+import {keepKnownIcons, readCommunities, withoutLiveState} from '@electron/main/OtherCommunities';
 import {releaseAllStreamingPriorityHeldBy, setCallHolderBackgroundThrottling} from '@electron/main/StreamingPriority';
 import {readTabCommand, readTabDescriptorBatch, readTabRoute, readTabShown, TabStrip} from '@electron/main/TabStrip';
 import {resolveGlobalStrip, resolveShellOverlay} from '@electron/main/TabsMode';
@@ -103,7 +104,9 @@ import {
 	type DesktopStripLegacy,
 	type DesktopStripLoadResult,
 	type DesktopStripShowRequest,
+	type DesktopTabsAccountCommunities,
 	type DesktopTabsChannelAck,
+	type DesktopTabsCommunity,
 	type DesktopTabsFeatures,
 	type DesktopTabsFocusTarget,
 	type DesktopTabsLayout,
@@ -150,6 +153,7 @@ const OFFICIAL_GROUP_KEY = 'official';
 const PENDING_GROUP_KEY = 'pending';
 const SESSION_TOKEN_STORAGE_KEY = 'token';
 const SESSION_USER_ID_STORAGE_KEY = 'userId';
+const COMMUNITY_ROUTE_PATTERN = /^\/channels\/\d+$/u;
 const PREBOOT_THEME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/u;
 const UNREPORTED_TRAY_STATE: Partial<TrayRuntimeStatePayload> = Object.freeze({
 	presenceStatus: null,
@@ -193,6 +197,9 @@ interface AccountEntry {
 	signingOut: boolean;
 	removed: boolean;
 	directoryCapturedAt: number;
+	communities: ReadonlyArray<DesktopTabsCommunity>;
+	communitiesRevision: number;
+	sentOtherCommunities: string | null;
 }
 
 interface ShellTabsState {
@@ -1051,6 +1058,11 @@ export class AccountViewRegistry implements TabsViewLookup {
 		return this.window;
 	}
 
+	public focusAccountOf(sender: Electron.WebContents): void {
+		const entry = this.byContentsId.get(sender.id) ?? null;
+		if (entry !== this.active) this.focusEntry(entry);
+	}
+
 	public focusAccountByKey(accountKey: string): void {
 		this.focusEntry(this.entryByAccountKey(accountKey));
 	}
@@ -1155,8 +1167,14 @@ export class AccountViewRegistry implements TabsViewLookup {
 			const accountRef = accountRefFor(entry.accountKey as string);
 			if (this.sendStripCommand({name: 'tabs_open', route: path, background: false, accountRef})) return;
 		}
+		// Fork patch (jdburton91/fluxer): a bare community route is resolved by a view that is already up,
+		// which knows the channel used last there. The tab strip would keep the bare route as a history step.
+		const viaView = path !== null && entry.phase === 'ready' && COMMUNITY_ROUTE_PATTERN.test(path);
 		this.focusEntry(entry);
-		if (path !== null) this.whenReady(entry, (contents) => contents.send(DESKTOP_TABS_CHANNELS.route, {path}), path);
+		if (path !== null) {
+			const route = viaView ? null : path;
+			this.whenReady(entry, (contents) => contents.send(DESKTOP_TABS_CHANNELS.route, {path}), route);
+		}
 	}
 
 	public async ackAccountChannel(
@@ -1175,6 +1193,69 @@ export class AccountViewRegistry implements TabsViewLookup {
 				: this.contentsOf(entry);
 		if (contents === null) return false;
 		return askViewToAck(contents, ack);
+	}
+
+	// Fork patch (jdburton91/fluxer): the one community list. An account's last report stays while its
+	// view is unloaded, so its communities keep their place in the list and open the view again; only
+	// the unread, mention and voice marks go (releaseView).
+	public noteCommunities(sender: Electron.WebContents, value: unknown): void {
+		const entry = this.byContentsId.get(sender.id);
+		const communities = readCommunities(value);
+		if (entry === undefined || entry.kind !== 'bound' || entry.removed || communities === null) return;
+		entry.communities = keepKnownIcons(communities, entry.communities);
+		entry.communitiesRevision += 1;
+		this.publishOtherCommunities();
+	}
+
+	public otherCommunitiesFor(sender: Electron.WebContents): ReadonlyArray<DesktopTabsAccountCommunities> {
+		const entry = this.byContentsId.get(sender.id);
+		return entry === undefined || entry.kind !== 'bound' ? [] : this.otherCommunitiesOf(entry);
+	}
+
+	// Every view shows the accounts in the same order, so the list stays still when one of them comes to
+	// the front: self-hosted instances first, then the official one, each in the order of the rail.
+	private communityListOrder(): Array<AccountEntry> {
+		const listed = this.boundEntries().filter((entry) => !entry.signingOut && entry.label !== null);
+		const isOfficial = (entry: AccountEntry): boolean => this.groupKeyOf(entry) === OFFICIAL_GROUP_KEY;
+		return [...listed.filter((entry) => !isOfficial(entry)), ...listed.filter(isOfficial)];
+	}
+
+	private otherCommunitiesOf(self: AccountEntry): ReadonlyArray<DesktopTabsAccountCommunities> {
+		const order = this.communityListOrder();
+		const own = order.indexOf(self);
+		return order.flatMap((entry, index) =>
+			entry === self
+				? []
+				: [
+						{
+							railId: entry.viewId,
+							displayName: entry.label?.displayName ?? '',
+							username: entry.label?.username ?? '',
+							host: entry.label?.host ?? '',
+							before: index < own,
+							communities: entry.communities,
+						},
+					],
+		);
+	}
+
+	private publishOtherCommunities(): void {
+		const order = this.communityListOrder();
+		for (const entry of this.boundEntries()) {
+			const contents = this.contentsOf(entry);
+			if (contents === null || entry.phase !== 'ready') continue;
+			// Its own place in the order counts for the receiver, its own report does not.
+			const signature = JSON.stringify(
+				order.map(({viewId, communitiesRevision, label}) =>
+					viewId === entry.viewId
+						? [viewId]
+						: [viewId, communitiesRevision, label?.displayName, label?.username, label?.host],
+				),
+			);
+			if (entry.sentOtherCommunities === signature) continue;
+			entry.sentOtherCommunities = signature;
+			contents.send(DESKTOP_TABS_CHANNELS.otherCommunities, this.otherCommunitiesOf(entry));
+		}
 	}
 
 	private markReadContents(entry: AccountEntry | null): Electron.WebContents | null {
@@ -1679,6 +1760,9 @@ export class AccountViewRegistry implements TabsViewLookup {
 			signingOut: false,
 			removed: false,
 			directoryCapturedAt: 0,
+			communities: [],
+			communitiesRevision: 0,
+			sentOtherCommunities: null,
 		};
 	}
 
@@ -1875,6 +1959,8 @@ export class AccountViewRegistry implements TabsViewLookup {
 		this.releaseDocument(entry, view === null || view.webContents.isDestroyed() ? null : view.webContents.id, reason);
 		releaseRuntimeConfigScope(entry.viewId);
 		if (entry.accountKey !== null) forgetDesktopBadgeViewReport(entry.accountKey);
+		entry.communities = withoutLiveState(entry.communities);
+		entry.communitiesRevision += 1;
 		entry.view = null;
 		this.syncEngineHolds();
 		if (view === null) return;
@@ -2047,6 +2133,13 @@ export class AccountViewRegistry implements TabsViewLookup {
 				});
 			}
 			await clearBootStateForAccount(accountKey);
+			// Fork patch (jdburton91/fluxer): the boot picture of the other accounts shows this account's
+			// communities too. A loaded view drops it by itself (screenSignature in BootStateWriter).
+			for (const other of this.boundEntries()) {
+				if (other.accountKey !== null && this.contentsOf(other) === null) {
+					await clearBootStateForAccount(other.accountKey);
+				}
+			}
 			notifyAccountEngineAccountsChanged();
 			const ses = session.fromPartition(entry.partition);
 			await wipeAccountSession(ses);
@@ -2472,6 +2565,7 @@ export class AccountViewRegistry implements TabsViewLookup {
 		this.refreshInstanceIcons();
 		this.rail?.publish();
 		this.strip?.publish();
+		this.publishOtherCommunities();
 	}
 
 	private persist(): void {

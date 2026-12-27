@@ -238,6 +238,21 @@ class SidebarVoiceParticipantCollector {
 	}
 }
 
+// Fork patch (jdburton91/fluxer): the badge alone, for the community list shared between accounts.
+export function guildVoiceBadgeActivity(guildId: string): VoiceBadgeActivity | null {
+	const voiceStates = VoiceRuntime.getAllVoiceStatesInGuild(guildId);
+	const liveStages = resolveVisibleLiveStages(guildId);
+	const collector = new SidebarVoiceParticipantCollector(new Set(liveStages.map((stage) => stage.channelId)));
+	if (voiceStates != null) collector.collectByChannel(voiceStates);
+	return resolveVoiceBadgeActivity(
+		collector.voiceUsers.length > 0 || collector.streamingUsers.length > 0 || liveStages.length > 0,
+		collector.hasScreenshare,
+		collector.hasVideo,
+		false,
+		liveStages.length > 0,
+	);
+}
+
 export function useSidebarVoiceSummary(input: SidebarVoiceSummaryInput): SidebarVoiceSummary {
 	let guildId: string | null = null;
 	let channelId: string | null = null;

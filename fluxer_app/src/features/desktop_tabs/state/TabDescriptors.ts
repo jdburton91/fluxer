@@ -62,17 +62,17 @@ export function profileUserId(route: string): string | null {
 const iconImages = observable.map<string, string | null>({}, {deep: false});
 const requestedIconImages = new Set<string>();
 
-function rasterize(bitmap: ImageBitmap): string | null {
+function rasterize(bitmap: ImageBitmap, edgePx: number): string | null {
 	const canvas = document.createElement('canvas');
-	canvas.width = ICON_EDGE_PX;
-	canvas.height = ICON_EDGE_PX;
+	canvas.width = edgePx;
+	canvas.height = edgePx;
 	try {
 		const context = canvas.getContext('2d');
 		if (context === null) return null;
-		const scale = Math.max(ICON_EDGE_PX / bitmap.width, ICON_EDGE_PX / bitmap.height);
+		const scale = Math.max(edgePx / bitmap.width, edgePx / bitmap.height);
 		const width = bitmap.width * scale;
 		const height = bitmap.height * scale;
-		context.drawImage(bitmap, (ICON_EDGE_PX - width) / 2, (ICON_EDGE_PX - height) / 2, width, height);
+		context.drawImage(bitmap, (edgePx - width) / 2, (edgePx - height) / 2, width, height);
 		const webp = canvas.toDataURL('image/webp', 0.9);
 		return webp.startsWith('data:image/webp;') ? webp : canvas.toDataURL('image/png');
 	} finally {
@@ -81,13 +81,13 @@ function rasterize(bitmap: ImageBitmap): string | null {
 	}
 }
 
-async function loadIconImage(url: string): Promise<string | null> {
+export async function loadIconImage(url: string, edgePx: number = ICON_EDGE_PX): Promise<string | null> {
 	try {
 		const response = await fetch(url, {mode: 'cors', cache: 'force-cache'});
 		if (!response.ok) return null;
 		const bitmap = await createImageBitmap(await response.blob());
 		try {
-			return rasterize(bitmap);
+			return rasterize(bitmap, edgePx);
 		} finally {
 			bitmap.close();
 		}

@@ -110,6 +110,7 @@ export const DIRECT_CONTROL_ITEM_IDS = new Set([
 	'advanced-expression-clone-shortcuts',
 	'advanced-desktop-tabs',
 	'advanced-account-bar-icons',
+	'advanced-unified-communities',
 	'advanced-location-tabs',
 	'advanced-global-tabs',
 	'advanced-new-tab-target',
@@ -158,6 +159,7 @@ export const COMPACT_SWITCH_CONTROL_ITEM_IDS = new Set([
 	'advanced-unread-badge-customization',
 	'advanced-expression-clone-shortcuts',
 	'advanced-desktop-tabs',
+	'advanced-unified-communities',
 	'advanced-location-tabs',
 	'advanced-global-tabs',
 	'advanced-navigation-bar',
@@ -370,6 +372,14 @@ export const AdvancedSettingControl = observer(({item}: {item: SearchableSetting
 		case 'advanced-account-bar-icons':
 			return (
 				<AccountBarIconsControl data-flx="user.advanced-setting-direct-controls.advanced-setting-control.account-bar-icons-control" />
+			);
+		case 'advanced-unified-communities':
+			return (
+				<DesktopTabsFeatureControl
+					feature="unifiedCommunities"
+					label={item.label}
+					data-flx="user.advanced-setting-direct-controls.advanced-setting-control.unified-communities-control"
+				/>
 			);
 		case 'advanced-location-tabs':
 			return (

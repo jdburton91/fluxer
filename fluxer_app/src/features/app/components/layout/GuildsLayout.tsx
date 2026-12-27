@@ -45,6 +45,7 @@ import {GuildFolderItem} from '@app/features/app/components/layout/sidebar_nav/G
 import {resolveDMListItemUnreadState} from '@app/features/app/components/layout/sidebar_nav/GuildListDMItem';
 import {GuildListItem} from '@app/features/app/components/layout/sidebar_nav/GuildListItem';
 import {HelpButton} from '@app/features/app/components/layout/sidebar_nav/HelpButton';
+import {OtherCommunityItem} from '@app/features/app/components/layout/sidebar_nav/OtherCommunityItem';
 import {
 	DragItemType,
 	DropPlacement,
@@ -86,6 +87,7 @@ import {currentUserAreaOverlayHeight, recordUserAreaOverlayHeight} from '@app/fe
 import type {Channel} from '@app/features/channel/models/Channel';
 import Channels from '@app/features/channel/state/Channels';
 import {LocationSplitLayout} from '@app/features/desktop_tabs/components/LocationSplitLayout';
+import OtherCommunities, {type OtherCommunity} from '@app/features/desktop_tabs/state/OtherCommunities';
 import type {Guild} from '@app/features/guild/models/Guild';
 import GuildAvailability from '@app/features/guild/state/GuildAvailability';
 import GuildFolderExpanded from '@app/features/guild/state/GuildFolderExpanded';
@@ -204,6 +206,7 @@ type GuildNavigationRow =
 	| (NavigationRow & {readonly kind: 'divider'})
 	| (NavigationRow & {readonly kind: 'outage'})
 	| (NavigationRow & {readonly kind: 'organized-item'; readonly item: OrganizedItem})
+	| (NavigationRow & {readonly kind: 'other-community'; readonly community: OtherCommunity})
 	| (NavigationRow & {readonly kind: 'bottom-drop-zone'})
 	| (NavigationRow & {readonly kind: 'visiting-divider'})
 	| (NavigationRow & {readonly kind: 'visiting-guild'; readonly guild: Guild})
@@ -243,6 +246,8 @@ interface CreateGuildNavigationRowsRequest {
 	readonly hasUnavailableGuilds: boolean;
 	readonly isDragging: boolean;
 	readonly organizedItems: ReadonlyArray<OrganizedItem>;
+	readonly otherCommunitiesAfter: ReadonlyArray<OtherCommunity>;
+	readonly otherCommunitiesBefore: ReadonlyArray<OtherCommunity>;
 	readonly shouldRenderGuildListItems: boolean;
 	readonly visibleDMListRows: ReadonlyArray<DMListRow>;
 	readonly visibility: GuildNavigationVisibility;
@@ -256,10 +261,23 @@ interface ResolveSelectedGuildNavigationKeyRequest {
 	readonly visibility: GuildNavigationVisibility;
 }
 
+// Fork patch (jdburton91/fluxer): the communities of the other signed-in accounts share the list.
+function otherCommunityRow(community: OtherCommunity): GuildNavigationRow {
+	return {
+		kind: 'other-community',
+		key: `other:${community.key}`,
+		focusable: true,
+		focusTargetIdentity: community.key,
+		community,
+	};
+}
+
 function createGuildNavigationRows({
 	hasUnavailableGuilds,
 	isDragging,
 	organizedItems,
+	otherCommunitiesAfter,
+	otherCommunitiesBefore,
 	shouldRenderGuildListItems,
 	visibleDMListRows,
 	visibility,
@@ -298,6 +316,7 @@ function createGuildNavigationRows({
 		focusable: false,
 		focusTargetIdentity: 'divider',
 	});
+	rows.push(...otherCommunitiesBefore.map(otherCommunityRow));
 	if (shouldRenderGuildListItems) {
 		if (hasUnavailableGuilds) {
 			rows.push({
@@ -325,6 +344,7 @@ function createGuildNavigationRows({
 			});
 		}
 	}
+	rows.push(...otherCommunitiesAfter.map(otherCommunityRow));
 	if (visitingGuilds.length > 0) {
 		rows.push({
 			kind: 'visiting-divider',
@@ -390,10 +410,11 @@ function hasGapAfterGuildNavigationRow(row: GuildNavigationRow, nextRow: GuildNa
 			}
 			return nextRow.kind === 'dm';
 		case 'organized-item':
+		case 'other-community':
 			if (nextRow == null) {
 				return true;
 			}
-			return nextRow.kind !== 'organized-item';
+			return nextRow.kind !== 'organized-item' && nextRow.kind !== 'other-community';
 		case 'visiting-guild':
 			return nextRow == null || nextRow.kind !== 'visiting-guild';
 		default:
@@ -1543,6 +1564,8 @@ const GuildList = observer(({inert}: {inert: boolean}) => {
 	const guildNavigationVisibility = useGuildNavigationVisibility();
 	const organizedItems = GuildListState.getOrganizedGuildList();
 	const visitingGuilds = GuildListState.visitingGuilds;
+	const otherCommunitiesBefore = OtherCommunities.before;
+	const otherCommunitiesAfter = OtherCommunities.after;
 	const guildNavigationIndexes = useMemo(() => buildGuildNavigationIndexMap(organizedItems), [organizedItems]);
 	const unavailableCount = GuildAvailability.totalUnavailableGuilds;
 	const privateReadStateVersion = ReadStates.privateChannelVersion;
@@ -1756,6 +1779,8 @@ const GuildList = observer(({inert}: {inert: boolean}) => {
 				hasUnavailableGuilds,
 				isDragging,
 				organizedItems,
+				otherCommunitiesAfter,
+				otherCommunitiesBefore,
 				shouldRenderGuildListItems,
 				visibleDMListRows,
 				visibility: guildNavigationVisibility,
@@ -1765,6 +1790,8 @@ const GuildList = observer(({inert}: {inert: boolean}) => {
 			hasUnavailableGuilds,
 			isDragging,
 			organizedItems,
+			otherCommunitiesAfter,
+			otherCommunitiesBefore,
 			shouldRenderGuildListItems,
 			visibleDMListRows,
 			guildNavigationVisibility,
@@ -1973,7 +2000,9 @@ const GuildList = observer(({inert}: {inert: boolean}) => {
 			case 'divider':
 				return (
 					<GuildListDivider
-						nextRowExtended={shouldRenderGuildListItems}
+						nextRowExtended={
+							shouldRenderGuildListItems || otherCommunitiesBefore.length > 0 || otherCommunitiesAfter.length > 0
+						}
 						data-flx="app.guilds-layout.render-guild-navigation-row.guild-list-divider"
 					/>
 				);
@@ -2068,6 +2097,18 @@ const GuildList = observer(({inert}: {inert: boolean}) => {
 					</flx-app-guild-list-item-slot>
 				);
 			}
+			case 'other-community':
+				return (
+					<flx-app-guild-list-item-slot
+						className={flxElementClassName(styles.guildListItemSlot)}
+						data-flx="app.guilds-layout.render-guild-navigation-row.other-community-slot"
+					>
+						<OtherCommunityItem
+							community={row.community}
+							data-flx="app.guilds-layout.render-guild-navigation-row.other-community-item"
+						/>
+					</flx-app-guild-list-item-slot>
+				);
 			case 'bottom-drop-zone':
 				return (
 					<flx-app-guild-list-drop-zone

@@ -4,9 +4,11 @@ import {
 	DESKTOP_TABS_CHANNELS,
 	type DesktopTabCommand,
 	type DesktopTabDescriptorBatch,
+	type DesktopTabsAccountCommunities,
 	type DesktopTabsAnswerRequest,
 	type DesktopTabsAPI,
 	type DesktopTabsChannelAck,
+	type DesktopTabsCommunity,
 	type DesktopTabsFeature,
 	type DesktopTabsFeatures,
 	type DesktopTabsFocusTarget,
@@ -177,6 +179,10 @@ function readTabList(value: unknown): DesktopTabsTabList | null {
 	};
 }
 
+function readOtherCommunities(value: unknown): ReadonlyArray<DesktopTabsAccountCommunities> | null {
+	return Array.isArray(value) ? (value as Array<DesktopTabsAccountCommunities>) : null;
+}
+
 function readAcquireResult(value: unknown): DesktopTabsVoiceAcquireResult {
 	if (typeof value !== 'object' || value === null) return {granted: false};
 	const record = value as Record<string, unknown>;
@@ -200,6 +206,7 @@ export function createDesktopTabsPreloadAPI(renderer: IpcRenderer): {tabs: Deskt
 					navigationBar: false,
 					railInstanceIcons: false,
 					globalTabs: false,
+					unifiedCommunities: false,
 				},
 			setFeature: async (feature: DesktopTabsFeature, enabled: boolean): Promise<void> => {
 				await renderer.invoke(DESKTOP_TABS_CHANNELS.setFeature, feature, enabled);
@@ -373,6 +380,13 @@ export function createDesktopTabsPreloadAPI(renderer: IpcRenderer): {tabs: Deskt
 						typeof value === 'object' && value !== null ? (value as DesktopTabsOtherAccountNotification) : null,
 					callback,
 				),
+			reportCommunities: (communities: ReadonlyArray<DesktopTabsCommunity>): void => {
+				renderer.send(DESKTOP_TABS_CHANNELS.communities, communities);
+			},
+			getOtherCommunities: async (): Promise<ReadonlyArray<DesktopTabsAccountCommunities>> =>
+				readOtherCommunities(await renderer.invoke(DESKTOP_TABS_CHANNELS.getOtherCommunities)) ?? [],
+			onOtherCommunities: (callback: (accounts: ReadonlyArray<DesktopTabsAccountCommunities>) => void): (() => void) =>
+				subscribe(renderer, DESKTOP_TABS_CHANNELS.otherCommunities, readOtherCommunities, callback),
 			reportTabShown: (tabId: string, path: string): void => {
 				renderer.send(DESKTOP_TABS_CHANNELS.tabShown, tabId, path);
 			},
