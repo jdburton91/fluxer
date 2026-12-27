@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import RuntimeConfig from '@app/features/app/state/RuntimeConfig';
+import AppStorage from '@app/features/platform/state/PersistentStorage';
 import {Logger} from '@app/features/platform/utils/AppLogger';
 import {makePersistent} from '@app/features/platform/utils/MobXPersistence';
 import {initializeStore} from '@app/features/platform/utils/StoreInitialization';
@@ -16,9 +18,10 @@ import {
 	composeVoiceVolumeGain,
 	recalibrateStoredVoiceVolumes,
 } from '@app/features/voice/utils/VoiceVolumeUtils';
+import {isOfficialInstanceHost} from '@fluxer/instance_bootstrap/src/OfficialInstance';
 import {ParticipantVolumeSettingsSchema} from '@fluxer/schema/src/gen/fluxer/user/preferences/v1/preferences_pb';
 import type {RemoteAudioTrack, RemoteParticipant, Room} from 'livekit-client';
-import {makeAutoObservable} from 'mobx';
+import {makeAutoObservable, observableRef, runInAction} from 'mobx';
 
 const logger = new Logger('ParticipantVolume');
 const isRemoteAudioTrack = (track: unknown): track is RemoteAudioTrack =>
@@ -42,9 +45,63 @@ interface VoiceConnectionContextAccess {
 }
 
 // Fork patch (jdburton91/fluxer): per-person volumes and local mutes also live in the account's
-// synced preferences, so an update, a reinstall or another device keeps them. The device copy
-// stays as before. Volumes go over the wire as whole percentages.
+// synced preferences, so an update, a reinstall or another device keeps them. Volumes go over the
+// wire as whole percentages.
+//
+// The people in the list belong to one account's instance, so both copies are per account: the device
+// copy has a key of its own (upstream's is shared by every account on the device), and only
+// self-hosted instances get the synced copy. The shared list from before that is only read, as a
+// fallback on this device: nothing tells whose people it holds, so it never reaches an account.
 const PARTICIPANT_VOLUME_SYNC_DEBOUNCE_MS = 1000;
+const ACCOUNT_VOLUMES_STORAGE_KEY = 'JdAccountParticipantVolume';
+const SHARED_VOLUMES_STORAGE_KEY = 'ParticipantVolume';
+
+function isOnOfficialInstance(): boolean {
+	try {
+		return isOfficialInstanceHost(RuntimeConfig.apiEndpoint);
+	} catch {
+		return false;
+	}
+}
+
+function canSyncVolumes(): boolean {
+	try {
+		return RuntimeConfig.isSelfHosted() && !isOfficialInstanceHost(RuntimeConfig.apiEndpoint);
+	} catch {
+		return false;
+	}
+}
+
+function recordOf<V>(value: unknown, accepts: (entry: unknown) => entry is V): Record<string, V> {
+	if (typeof value !== 'object' || value === null) return {};
+	return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, V] => accepts(entry[1])));
+}
+
+const isVolume = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+const isMute = (value: unknown): value is boolean => typeof value === 'boolean';
+
+interface VolumeList {
+	readonly volumes: Readonly<Record<string, number>>;
+	readonly localMutes: Readonly<Record<string, boolean>>;
+}
+
+const NO_VOLUMES: VolumeList = {volumes: {}, localMutes: {}};
+
+function readSharedVolumes(): VolumeList {
+	try {
+		const raw = AppStorage.getItem(SHARED_VOLUMES_STORAGE_KEY);
+		if (raw === null) return NO_VOLUMES;
+		const stored = JSON.parse(raw) as Record<string, unknown> | null;
+		const volumes = recordOf(stored?.volumes, isVolume);
+		return {
+			volumes: stored?.outputVolumeRecalibratedV1 === true ? volumes : recalibrateStoredVoiceVolumes(volumes),
+			localMutes: recordOf(stored?.localMutes, isMute),
+		};
+	} catch (error) {
+		logger.warn('The shared volume list could not be read', error);
+		return NO_VOLUMES;
+	}
+}
 
 function volumesToWire(volumes: Record<string, number>): Record<string, number> {
 	const wire: Record<string, number> = {};
@@ -93,15 +150,16 @@ export function isStreamAudioPlaybackEnabled(streamKey: string | null): boolean 
 class ParticipantVolume {
 	volumes: Record<string, number> = {};
 	localMutes: Record<string, boolean> = {};
-	outputVolumeRecalibratedV1 = false;
 	connectionVolumesByLocalConnectionId: Record<string, Record<string, number>> = {};
+	private sharedVolumes = NO_VOLUMES;
 	private listeners = new Set<() => void>();
 
 	constructor() {
-		makeAutoObservable<this, 'listeners' | 'notifyListeners'>(
+		makeAutoObservable<this, 'listeners' | 'notifyListeners' | 'sharedVolumes'>(
 			this,
 			{
 				listeners: false,
+				sharedVolumes: observableRef,
 				getVolume: false,
 				isLocalMuted: false,
 				getConnectionVolume: false,
@@ -113,16 +171,25 @@ class ParticipantVolume {
 	}
 
 	private async initPersistence(): Promise<void> {
-		await makePersistent(this, 'ParticipantVolume', ['volumes', 'localMutes', 'outputVolumeRecalibratedV1']);
-		this.applyOutputVolumeRecalibration();
-		// Fork patch: start syncing only after the device copy has loaded, so a late local load
-		// cannot overwrite what the account already holds. A value set on another device wins
-		// for that person; people set only here are kept and pushed to the account.
+		await makePersistent(this, ACCOUNT_VOLUMES_STORAGE_KEY, ['volumes', 'localMutes']);
+		runInAction(() => {
+			this.sharedVolumes = readSharedVolumes();
+		});
+		this.notifyListeners();
+		// Start syncing only after the device copy has loaded, so a late local load cannot overwrite
+		// what the account already holds. A value set on another device wins for that person; people
+		// set only here are kept and pushed to the account.
 		await makeSyncedField(this, {
 			field: 'jdParticipantVolumes',
 			schema: ParticipantVolumeSettingsSchema,
 			persist: ['volumes', 'localMutes'],
 			debounceMs: PARTICIPANT_VOLUME_SYNC_DEBOUNCE_MS,
+			defaultMessage: {volumes: {}, localMutes: {}},
+			enabled: canSyncVolumes,
+			keepsDeviceCopyOnAccountChange: true,
+			// An official account can still hold a list from before the sync was limited to self-hosted
+			// instances, with people of another instance in it.
+			withdrawn: isOnOfficialInstance,
 			toMessage: (store) => ({
 				volumes: volumesToWire(store.volumes),
 				localMutes: {...store.localMutes},
@@ -136,15 +203,6 @@ class ParticipantVolume {
 				localMutes: {...local.localMutes, ...incoming.localMutes},
 			}),
 		});
-	}
-
-	private applyOutputVolumeRecalibration(): void {
-		if (this.outputVolumeRecalibratedV1) {
-			return;
-		}
-		this.volumes = recalibrateStoredVoiceVolumes(this.volumes);
-		this.outputVolumeRecalibratedV1 = true;
-		this.notifyListeners();
 	}
 
 	setVolume(userId: string, volume: number): void {
@@ -185,7 +243,7 @@ class ParticipantVolume {
 	}
 
 	getVolume(userId: string): number {
-		return clampVoiceVolumePercent(this.volumes[userId] ?? 100);
+		return clampVoiceVolumePercent(this.volumes[userId] ?? this.sharedVolumes.volumes[userId] ?? 100);
 	}
 
 	getConnectionVolume(connectionId: string | null): number {
@@ -201,7 +259,7 @@ class ParticipantVolume {
 	}
 
 	isLocalMuted(userId: string): boolean {
-		return this.localMutes[userId] ?? false;
+		return this.localMutes[userId] ?? this.sharedVolumes.localMutes[userId] ?? false;
 	}
 
 	subscribe(listener: () => void): () => void {

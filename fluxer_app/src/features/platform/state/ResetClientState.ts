@@ -38,6 +38,7 @@ export interface ResetClientStateOptions {
 	readonly keepDrafts: boolean;
 }
 
+const ACCOUNT_VOLUMES_STORAGE_KEY = 'JdAccountParticipantVolume';
 const UNAUTHENTICATED_RAW_MIRROR_PREFIX = `${RAW_MIRROR_SCOPE_PREFIX}${UNAUTHENTICATED_APP_STORAGE_SCOPE}::`;
 
 function isContentStorageKey(key: string): boolean {
@@ -131,9 +132,12 @@ export async function resetClientState(options: ResetClientStateOptions, account
 			await clearSignedOutContent();
 			return;
 		case ResetClientStateReason.GATEWAY_AUTH_FAILURE: {
-			await resetActiveAccountScope(keysToKeep);
+			// Fork patch (jdburton91/fluxer): an expired session keeps the volumes set for people, which an
+			// account on the official instance has nowhere else.
+			const keptAfterFailure = [...keysToKeep, ACCOUNT_VOLUMES_STORAGE_KEY];
+			await resetActiveAccountScope(keptAfterFailure);
 			if (!(await legacyCorpusIsStillNeeded())) {
-				const keepSet = new Set(keysToKeep);
+				const keepSet = new Set(keptAfterFailure);
 				clearLegacyAccountCorpus((key) => keepSet.has(key));
 			}
 			return;

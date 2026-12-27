@@ -1013,6 +1013,14 @@ export class PooledGatewayConnection {
 			logger.error('Failed to clear client state after gateway authentication failure', error);
 		}
 		try {
+			// Fork patch (jdburton91/fluxer): settings this account had not saved yet must not go to the
+			// account that signs in next.
+			const {default: UserSettings} = await import('@app/features/user/state/UserSettings');
+			UserSettings.handleAccountTransition();
+		} catch (error) {
+			logger.error('Failed to reset the user settings after gateway authentication failure', error);
+		}
+		try {
 			await Authentication.handleConnectionClosed({
 				code: GatewayCloseCodes.AUTHENTICATION_FAILED,
 				accountKey: error.accountKey,

@@ -17,6 +17,9 @@ export interface UserSettingsPayload {
 }
 
 export function handleUserSettingsUpdate(data: UserSettingsPayload, _context: GatewayHandlerContext): void {
+	// Fork patch (jdburton91/fluxer): between two accounts only READY brings the new one's settings; an
+	// update that still arrives here is about the account being left.
+	if (UserSettings.isAwaitingAccountSettings()) return;
 	UserSettings.updateUserSettings(data);
 	GuildList.sortGuilds();
 }

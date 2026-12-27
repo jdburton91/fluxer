@@ -656,6 +656,10 @@ class UserSettingsState {
 		LocalPresence.updatePresence();
 	}
 
+	isAwaitingAccountSettings(): boolean {
+		return this.awaitingAccountSettings;
+	}
+
 	handleAccountTransition(): void {
 		const unsyncedFields = new Set([
 			...this.dirtySyncedPreferenceFields,
@@ -902,6 +906,19 @@ class UserSettingsState {
 		runInAction(() => {
 			this.markSyncedPreferenceFieldDirty(field);
 			(this.syncedPreferences as SyncedPreferences)[field] = value;
+		});
+		this.persistLocalSyncedPreferences();
+		return this.scheduleSyncedPreferencesFlush();
+	}
+
+	// Fork patch (jdburton91/fluxer): removes a field from the account, for one that must not be there.
+	async clearSubPreference(field: SyncedPreferencesField): Promise<void> {
+		if (this.awaitingAccountSettings || this.syncedPreferences[field] === undefined) {
+			return;
+		}
+		runInAction(() => {
+			this.markSyncedPreferenceFieldDirty(field);
+			this.syncedPreferences = {...this.syncedPreferences, [field]: undefined};
 		});
 		this.persistLocalSyncedPreferences();
 		return this.scheduleSyncedPreferencesFlush();

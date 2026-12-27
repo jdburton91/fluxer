@@ -17,12 +17,14 @@ import type {GenMessage} from '@bufbuild/protobuf/codegenv2';
 import {compareShallow, reaction, runInAction} from 'mobx';
 
 const logger = new Logger('SyncedField');
+const WITHDRAW_DELAY_MS = 5000;
 
 interface SyncedFieldUserSettings {
 	isHydrated(): boolean;
 	getAccountEpoch(): number;
 	getSubPreference<F extends SyncedPreferencesField>(field: F): SyncedPreferences[F] | undefined;
 	setSubPreference<F extends SyncedPreferencesField>(field: F, value: NonNullable<SyncedPreferences[F]>): Promise<void>;
+	clearSubPreference(field: SyncedPreferencesField): Promise<void>;
 	setSubPreferenceMergers<F extends SyncedPreferencesField>(field: F, mergers: SyncedPreferenceMergers<F>): void;
 }
 
@@ -74,6 +76,16 @@ export interface SyncedFieldConfig<
 	mergeSettled?(local: M, incoming: M): MessageInitShape<GenMessage<M>>;
 	onPushed?(store: NoInfer<T>, pushed: M): void;
 	onServerLoaded?(store: T): void;
+	// Fork patch (jdburton91/fluxer): what an account without the field starts from. Without it that is
+	// the store as it was when syncing started, which a hydrated device copy can fill.
+	readonly defaultMessage?: MessageInitShape<GenMessage<M>>;
+	// Fork patch (jdburton91/fluxer): the persisted copy is per account, and the storage scope change
+	// that follows an account change resets and reloads it. Resetting the store here as well would save
+	// the empty store over the copy of the account being left.
+	readonly keepsDeviceCopyOnAccountChange?: boolean;
+	// Fork patch (jdburton91/fluxer): true where the field must not be on the server at all. A copy that
+	// is there is merged into the device copy once and removed from the account.
+	withdrawn?(): boolean;
 }
 
 export async function makeSyncedField<
@@ -106,6 +118,7 @@ export async function makeSyncedField<
 	const buildMessage = (): M => create(schema, config.toMessage(store)) as NonNullable<SyncedPreferences[F]> as M;
 	const defaults = ((): M | null => {
 		try {
+			if (config.defaultMessage !== undefined) return create(schema, config.defaultMessage) as M;
 			return buildMessage();
 		} catch (error) {
 			logger.error(`${tag}: failed to capture the default snapshot:`, error);
@@ -309,7 +322,32 @@ export async function makeSyncedField<
 			logger.error(`${tag}: onServerLoaded threw:`, error);
 		}
 	};
+	const readWithdrawnSnapshot = (): M | undefined =>
+		UserSettings.isHydrated() && config.withdrawn?.() === true
+			? (UserSettings.getSubPreference(config.field) as M | undefined)
+			: undefined;
+	const withdrawFromServer = (): void => {
+		const snapshot = readWithdrawnSnapshot();
+		if (snapshot === undefined) return;
+		try {
+			const merge = config.mergeRemote;
+			if (merge) {
+				const merged = create(schema, merge(snapshot, buildMessage())) as M;
+				runInAction(() => config.applyMessage(store, merged));
+			}
+		} catch (error) {
+			logger.error(`${tag}: failed to keep the withdrawn field on this device:`, error);
+			return;
+		}
+		UserSettings.clearSubPreference(config.field).catch((error) => {
+			logger.warn(`${tag}: failed to remove the withdrawn field from the server:`, error);
+		});
+	};
 	const applyDefaultsForAccountChange = (epoch: number, message: M): void => {
+		if (config.keepsDeviceCopyOnAccountChange === true) {
+			ownerEpoch = epoch;
+			return;
+		}
 		try {
 			runInAction(() => {
 				config.applyMessage(store, message);
@@ -348,6 +386,17 @@ export async function makeSyncedField<
 			},
 			{fireImmediately: true, equals: compareShallow},
 		);
+		if (config.withdrawn) {
+			reaction(
+				readWithdrawnSnapshot,
+				// An account change passes through states where the settings of one account meet the server
+				// address of another, so the field is read again once that has settled.
+				(snapshot) => {
+					if (snapshot !== undefined) setTimeout(withdrawFromServer, WITHDRAW_DELAY_MS);
+				},
+				{fireImmediately: true},
+			);
+		}
 		reaction(
 			() => (isEnabled() ? buildMessageOrSuspend('failed to build the local snapshot for observation') : null),
 			(candidate) => {
